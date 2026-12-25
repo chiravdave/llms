@@ -5,7 +5,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from src.utils import apply_rotary_emb, ModelArgs, repeat_kv
+from src.train.utils import apply_rotary_emb, ModelArgs, repeat_kv
 
 
 class SelfAttention(nn.Module):
@@ -164,8 +164,8 @@ class MultiHeadLatentAttention(nn.Module):
 		# Compress to latent space. 
 		# (_, seq_len, dim) @ (dim, latent_dim) -> (_, seq_len, latent_dim)
 		c_kv = self.W_down(x)
-		# During training we don't use absorbtion trick.
-		if self.training:
+		# Direct projections also support evaluation before absorbed weights are initialized.
+		if self.training or (not use_cache and not hasattr(self, "W_K_absorbed")):
 			# (_, seq_len, latent_dim) @ (latent_dim, n_heads * head_dim) -> (_, seq_len, n_heads * head_dim)
 			K = self.W_K_up(c_kv)
 			V = self.W_V_up(c_kv)

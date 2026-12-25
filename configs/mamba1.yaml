@@ -1,0 +1,19 @@
+device: "cpu"
+#tokenizer: "state-spaces/mamba-130m"
+tokenizer: "Qwen/Qwen3.5-0.8B"
+text_file: "data/input.txt"
+save:
+  model_save_dir: "trained-models/small-mamba"
+  ckpt: "model.pt"
+model_args:
+  max_seq_len: 64
+  dim: 64
+  n_layers: 2
+  d_state: 16
+  d_conv: 4
+  expand: 2
+hyper_params:
+  epoch: 1
+  batch_size: 1
+  gradient_clip: 1.0
+  use_mix_precision: true

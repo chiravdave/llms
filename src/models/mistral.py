@@ -6,7 +6,7 @@ from torch.nn import functional as F
 
 from src.layers.attention import SelfAttention
 from src.layers.norm import RMSNorm
-from src.utils import ModelArgs, rotary_freqs
+from src.train.utils import ModelArgs, rotary_freqs
 
 
 class MOELayer(nn.Module):

@@ -2,7 +2,6 @@ from typing import Any, Dict, Tuple, Iterator, Optional
 import gc
 import inspect
 from dataclasses import dataclass
-from yaml import safe_load
 
 import torch
 from torch import nn
@@ -35,6 +34,17 @@ class MistralModelArgs(ModelArgs):
 @dataclass
 class DeepSeekModelArgs(ModelArgs):
 	latent_dim: int = 32
+	
+@dataclass
+class MambaModelArgs:
+    vocab_size: int
+    dim: int = 64
+    n_layers: int = 2
+    d_state: int = 16
+    d_conv: int = 4
+    expand: int = 2
+    norm_eps: float = 1e-5
+    max_seq_len: int = 128
 
 def cleanups():
 	gc.collect()
@@ -110,7 +120,3 @@ def repeat_kv(k: torch.Tensor, v: torch.Tensor, groups: int) -> Tuple[torch.Tens
 	repeat_v = repeat_v.reshape(batch_size, seq_len, n_kv_heads * groups, head_dim)
 
 	return repeat_k, repeat_v
-
-def load_train_config(fname: str, model_name: str) -> Dict[str, Any]:
-	with open(fname, 'r') as f:
-		return safe_load(f)[model_name]
