@@ -9,6 +9,7 @@ Models (LLMs), including LLaMA-2 and Mistral (Base + Mixture of Experts). It als
 * Llama-2
 * Mistral
 * DeepSeek-V2
+* Mamba-1
 
 ## Optimization Techniques Used
 
@@ -23,58 +24,45 @@ Models (LLMs), including LLaMA-2 and Mistral (Base + Mixture of Experts). It als
 
 ```
 llms/
-│
+├── configs/               # Per-model training and completion settings
 ├── data/
-│   └── input.txt      		# Training Dataset
-│
-├── results/
-│   ├── DeepSeek.md         # DeepSeek results
-│   ├── Llama2.md           # Llama-2 results
-│   └── Mistral.md          # Mistral results
-│
+│   └── input.txt          # Training dataset
+├── results/               # Training results
 ├── src/
-│	├── layers/
-│	│   ├── attention.py    # Different Attention Layers Implementation
-│   │   └── norm.py         # Different Normalization Layers Implementation
-│	├── models/
-│   │	├── deepseek.py   	# DeepSeek model implementation
-│   │   ├── llama2.py 		# Llama-2 model implementation
-│   │   └── mistral.py      # Mistral base and MoE models implementation
-│   │
-│   ├── dataloader.py       # Custom Dataloader   
-│   ├── trainer.py        	# Generic training loop
-│   └── utils.py       		# Utility functions
-│
-├── train.py   		   		# Training Script
-├── test.py            		# Testing Script
-├── train_config.yaml       # Training Config 
-│
-└── README.md          		# Project Documentation
+│   ├── layers/            # Attention, Mamba mixer, and normalization
+│   ├── models/            # Language-model implementations
+│   └── train/             # Model-specific training and shared trainer code
+│       ├── dataloader.py  # Dataset and next-token batch preparation
+│       └── utils.py       # Shared utilities
+├── test/                  # Mamba and Transformer completion entry points
+└── train.py               # Training entry point
 ```
 
-## Running & Testing Instructions
+## Running and Testing
 
-### Running As A Single Process
+### Training
+
+`train.py` loads `configs/<model>.yaml`. Set the dataset path, device, model size, and training parameters there. The launcher accepts `llama2`, `mistral`, `deepseek`, and `mamba1`.
 
 ```bash
-python3 train.py
+uv run --no-project --offline .venv/bin/python train.py --model llama2
 ```
-
-**NOTE** Edit training parameters inside `train.py` & `train_config.yaml` as per the need before going for a run.
 
 ### Testing
 
 ```bash
-python3 test.py
+# Mamba Models
+uv run --no-project --offline .venv/bin/python -m test.mamba
+# Transformer Models
+uv run --no-project --offline .venv/bin/python -m test.transformer --model llama2
 ```
 
-**NOTE**: Edit other parameters inside `test.py` & `train_config.yaml` as per the need before going for the run.
+The completion commands read the same model YAML used by training. They load the saved tokenizer and checkpoint, then prompt for text interactively. Pass `--prompt` to generate once. Set `device: "cpu"` in the model YAML to run on a Mac CPU.
 
-### DDP Based Distributed Training
+### Distributed training
 
-* Single node multi-gpu setup
+Set `ddp: true` in the YAML for Llama 2, Mistral, or DeepSeek. Launch one process per GPU on a single node.
+
 ```bash
-torchrun --standalone --nproc-per-node=<NUM_GPUS> train.py --ddp
+uv run --no-project --offline .venv/bin/python torchrun --standalone --nproc-per-node=2 train.py --model llama2
 ```
-
-**NOTE**: Edit other parameters inside `train.py` & `train_config.yaml` as per the need before going for a run.
