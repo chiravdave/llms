@@ -8,6 +8,29 @@ import torch.nn.functional as F
 from src.train.utils import apply_rotary_emb, ModelArgs, repeat_kv
 
 
+def _causal_attention(
+	Q: torch.Tensor,
+	K: torch.Tensor,
+	V: torch.Tensor,
+	mask: Optional[torch.Tensor],
+	use_flash_attn: bool,
+) -> torch.Tensor:
+	query_len, key_len = Q.size(-2), K.size(-2)
+	# Cached queries sit at the end of the key sequence. One decode query can
+	# see every key. Multiple queries need a mask shifted by the cached length.
+	if mask is None and query_len > 1 and (not use_flash_attn or query_len != key_len):
+		mask = Q.new_full((query_len, key_len), float("-inf")).triu(key_len - query_len + 1)
+	if use_flash_attn:
+		return F.scaled_dot_product_attention(
+			Q, K, V, attn_mask=mask, is_causal=mask is None and query_len == key_len
+		)
+
+	scores = (Q @ K.transpose(-1, -2)) / math.sqrt(Q.size(-1))
+	if mask is not None:
+		scores += mask
+	return F.softmax(scores, dim=-1) @ V
+
+
 class SelfAttention(nn.Module):
 	"""
 	Multi-Head Self Attention.
@@ -39,8 +62,9 @@ class SelfAttention(nn.Module):
 		Lazy kv cache initialization. Only created during inference.
 		"""
 		self.start_pos = 0
-		self.cache_k = torch.zeros((max_batch_size, max_seq_len, self.n_kv_heads, self.head_dim)).to(self.device)
-		self.cache_v = torch.zeros((max_batch_size, max_seq_len, self.n_kv_heads, self.head_dim)).to(self.device)
+		shape = (max_batch_size, max_seq_len, self.n_kv_heads, self.head_dim)
+		self.cache_k = self.W_K.weight.new_zeros(shape)
+		self.cache_v = self.W_V.weight.new_zeros(shape)
 
 	def forward(self, x: torch.Tensor, freqs: torch.Tensor, mask: Optional[torch.Tensor] = None, use_cache=False
 	) -> torch.Tensor:
@@ -85,18 +109,7 @@ class SelfAttention(nn.Module):
 		# (_, seq_len, n_q_heads, head_dim) -> (_, n_q_heads, seq_len, head_dim)
 		V = V.transpose(1, 2)
 
-		attention = None
-		if self.use_flash_attn:
-			attention = F.scaled_dot_product_attention(Q, K, V, is_causal=True)
-		else:
-			# Calculating attention scores.
-			# (_, n_q_heads, seq_len, head_dim) @ (_, n_q_heads, head_dim, seq_len) -> (_, n_q_heads, seq_len, seq_len)
-			scores = torch.matmul(Q, K.transpose(2, 3)) / math.sqrt(self.head_dim)
-			scores += mask
-			# (_, n_q_heads, seq_len, seq_len)
-			scores = F.softmax(scores, dim=-1)
-			# (_, _, seq_len, seq_len) @ (_, n_q_heads, seq_len, head_dim) -> (_, n_q_heads, seq_len, head_dim)
-			attention = torch.matmul(scores, V)
+		attention = _causal_attention(Q, K, V, mask, self.use_flash_attn)
 		
 		# (_, n_q_heads, seq_len, head_dim) -> (_, seq_len, dim)
 		attention = attention.transpose(1, 2).reshape(batch_size, seq_len, -1)
@@ -152,7 +165,7 @@ class MultiHeadLatentAttention(nn.Module):
 		Lazy kv cache initialization. Only created during inference.
 		"""
 		self.start_pos = 0
-		self.cache_kv = torch.zeros((max_batch_size, max_seq_len, self.latent_dim)).to(self.device)
+		self.cache_kv = self.W_down.weight.new_zeros((max_batch_size, max_seq_len, self.latent_dim))
 	
 	def forward(self, x: torch.Tensor, freqs: torch.Tensor, mask: Optional[torch.Tensor] = None, use_cache=False
 		) -> torch.Tensor:
@@ -174,7 +187,8 @@ class MultiHeadLatentAttention(nn.Module):
 				# Updating cache with the current token's calculated latent vector.
 				self.cache_kv[: batch_size, self.start_pos : self.start_pos + seq_len] = c_kv
 				# Fetching cached latent vectors.
-				c_kv = self.cache_kv[: batch_size, : self.start_pos + seq_len]
+				self.start_pos += seq_len
+				c_kv = self.cache_kv[:batch_size, :self.start_pos]
 				# (_, seq_len, latent_dim) @ (latent_dim, n_heads * head_dim) -> (_, seq_len, n_heads * head_dim)
 				K = self.W_K_up(c_kv)
 				V = self.W_V_up(c_kv)
@@ -188,9 +202,9 @@ class MultiHeadLatentAttention(nn.Module):
 		# (_, _, n_heads * head_dim) -> (_, _, n_heads, head_dim)
 		Q = Q.view(batch_size, seq_len, self.n_heads, self.head_dim)
 		# (_, _, n_heads * head_dim) -> (_, _, n_heads, head_dim)
-		K = K.view(batch_size, seq_len, self.n_heads, self.head_dim)
-		# (_, _, n_heads * head_dim) -> (_, _, n_heads, head_dim)
-		V = V.view(batch_size, seq_len, self.n_heads, self.head_dim)
+		K = K.view(batch_size, -1, self.n_heads, self.head_dim)
+		# Cached K and V span the full prefix, while Q covers the newest tokens.
+		V = V.view(batch_size, -1, self.n_heads, self.head_dim)
 
 		# Applying rotatory embeddings to Q & K vectors.
 		Q, K = apply_rotary_emb(Q, K, freqs)
@@ -202,18 +216,7 @@ class MultiHeadLatentAttention(nn.Module):
 		# (_, seq_len, n_heads, head_dim) -> (_, n_heads, seq_len, head_dim)
 		V = V.transpose(1, 2)
 		
-		attention = None
-		if self.use_flash_attn:
-			attention = F.scaled_dot_product_attention(Q, K, V, is_causal=True)
-		else:
-			# Calculating attention scores.
-			# (_, n_heads, seq_len, head_dim) @ (_, n_heads, head_dim, seq_len) -> (_, n_heads, seq_len, seq_len)
-			scores = torch.matmul(Q, K.transpose(2, 3)) / math.sqrt(self.head_dim)
-			scores += mask
-			# (_, n_heads, seq_len, seq_len)
-			scores = F.softmax(scores, dim=-1)
-			# (_, n_heads, seq_len, seq_len) @ (_, _, seq_len, head_dim) -> (_, n_heads, seq_len, head_dim)
-			attention = torch.matmul(scores, V)
+		attention = _causal_attention(Q, K, V, mask, self.use_flash_attn)
 		
 		# (_, n_heads, seq_len, head_dim) -> (_, seq_len, dim)
 		attention = attention.transpose(1, 2).reshape(batch_size, seq_len, -1)

@@ -1,4 +1,5 @@
 from argparse import ArgumentParser
+from functools import partial
 from os import environ
 
 import torch
@@ -12,6 +13,7 @@ TRAINERS = {
     "mistral": mistral.train,
     "deepseek": deepseek.train,
     "mamba1": mamba.train,
+    "mamba2": partial(mamba.train, model_name="mamba2"),
 }
 
 
@@ -23,7 +25,7 @@ def main() -> None:
     config = load_model_config(f"{args.model}.yaml")
     device = torch.device(config["device"])
     if config.get("ddp", False):
-        if args.model == "mamba1":
+        if args.model in {"mamba1", "mamba2"}:
             parser.error("Mamba training supports a single device")
         if device.type != "cuda" or "LOCAL_RANK" not in environ:
             parser.error("DDP requires a CUDA device in the config and a torchrun launch")

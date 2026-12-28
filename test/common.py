@@ -1,4 +1,4 @@
-from argparse import ArgumentParser, Namespace
+from argparse import ArgumentParser, BooleanOptionalAction, Namespace
 from collections.abc import Callable
 from pathlib import Path
 
@@ -10,6 +10,10 @@ def parse_completion_args(parser: ArgumentParser) -> Namespace:
     parser.add_argument("--prompt", help="Generate once instead of prompting interactively.")
     parser.add_argument("--max-new-tokens", type=int, default=32)
     parser.add_argument("--temperature", type=float, default=1.0)
+    parser.add_argument(
+        "--cache", action=BooleanOptionalAction, default=True,
+        help="Use the inference cache (default: enabled).",
+    )
     args = parser.parse_args()
 
     if args.max_new_tokens < 1:
@@ -69,6 +73,7 @@ def run_completions(
             TEMPERATURE=args.temperature,
             MAX_SEQ_LEN=token_ids.size(1) + max_new_tokens,
             EOS_TOKEN_ID=tokenizer.eos_token_id,
+            USE_CACHE=args.cache,
         )
         completion = tokenizer.decode(output[0].tolist(), skip_special_tokens=True)
         print(f"Completion: {completion}")

@@ -46,6 +46,12 @@ class MambaModelArgs:
     norm_eps: float = 1e-5
     max_seq_len: int = 128
 
+@dataclass
+class Mamba2ModelArgs(MambaModelArgs):
+    d_state: int = 64
+    n_heads: int = 4
+    chunk_size: int = 64
+
 def cleanups():
 	gc.collect()
 	torch.cuda.empty_cache()
@@ -100,8 +106,10 @@ def apply_rotary_emb(
 	# head dimension.
 	# (seq_Len, head_dim/2) --> (1, seq_Len, 1, head_dim/2).
 	freqs = freqs.unsqueeze(0).unsqueeze(2)
-	q_rotated = torch.view_as_real(q_ * freqs).flatten(3).to(torch.get_default_dtype())
-	k_rotated = torch.view_as_real(k_ * freqs).flatten(3).to(torch.get_default_dtype())
+	# Queries cover the latest positions. Reconstructed DeepSeek keys cover the
+	# full prefix, while newly projected keys cover only the latest positions.
+	q_rotated = torch.view_as_real(q_ * freqs[:, -q.size(1):]).flatten(3).to(torch.get_default_dtype())
+	k_rotated = torch.view_as_real(k_ * freqs[:, -k.size(1):]).flatten(3).to(torch.get_default_dtype())
 
 	return q_rotated, k_rotated
 
