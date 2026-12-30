@@ -1,9 +1,10 @@
-from typing import Any, Dict, Optional
+from typing import Any, Optional
 
 import torch
 from torch import nn
 from torch.nn import functional as F
 
+from src.inference.transformer_generation import generate_tokens
 from src.layers.attention import MultiHeadLatentAttention
 from src.layers.norm import RMSNorm
 from src.train.utils import ModelArgs, rotary_freqs
@@ -120,45 +121,5 @@ class DeepSeek(nn.Module):
 		for layer in self.layers:
 			layer.attention.init_cache(max_batch_size, max_seq_len)
 
-	def generate(self, batch: torch.Tensor, **kwargs: Dict[str, Any]) -> torch.Tensor:
-		"""
-		Generates text autoregressively with KV caching. In the first stage it runs prefills - calculating kv values 
-		for the input prefix. From first stage onwards, it runs decodings - generating one token at a time. 
-		"""
-		temperature = kwargs.get('TEMPERATURE', 1.0)
-		max_seq_len = kwargs.get('MAX_SEQ_LEN', 512)
-		batch_size, seq_len = batch.shape
-		assert batch_size == 1, "Currently supported batch size is 1"
-		assert temperature >= 0.0 and temperature <= 1.0, "Valid range of temperature is: 0-1"
-
-		if self.training:
-			print("Model is not in eval mode. Setting the model to eval mode.")
-			self.eval(batch_size, max_seq_len)
-		
-		# Reset previous cache.
-		for layer in self.layers:
-			layer.attention.reset_cache()
-
-		# All but last token. This is equivalent to prefill stage.
-		embeddings = self.token_embeddings(batch)
-		start_pos, output_tokens = 0, list()
-		while seq_len < max_seq_len:
-			logits = self.forward_pass(
-				embeddings, self.freqs[start_pos:seq_len], use_cache=kwargs.get('USE_CACHE', True)
-			)[:, -1, :]
-			if temperature == 0.0:
-				probs = F.softmax(logits, dim=-1)
-				next_batch = torch.argmax(probs, dim=-1, keepdim=True)
-			else:
-				probs = F.softmax(logits / temperature, dim=-1)
-				next_batch = torch.multinomial(probs, num_samples=1)
-
-			output_tokens.append(next_batch)
-			start_pos = seq_len
-			seq_len += 1
-			if (next_batch == kwargs['EOS_TOKEN_ID']).all() or seq_len == max_seq_len:
-				break
-
-			embeddings = self.token_embeddings(next_batch)
-
-		return torch.cat(output_tokens, dim=1)
+	def generate(self, batch: torch.Tensor, **kwargs: Any) -> torch.Tensor:
+		return generate_tokens(self, batch, **kwargs)

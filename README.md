@@ -42,7 +42,8 @@ llms/
 
 ### Training
 
-`train.py` loads `configs/<model>.yaml`. Set the dataset path, device, model size, and training parameters there. The launcher accepts `llama2`, `mistral`, `deepseek`, and `mamba1`.
+`train.py` loads `configs/<model>.yaml`. Set the dataset path, device, model size, and training parameters there. The launcher accepts `llama2`, 
+`mistral`, `deepseek`, `mamba1`, and `mamba2`.
 
 ```bash
 uv run --no-project --offline .venv/bin/python train.py --model llama2
@@ -52,12 +53,14 @@ uv run --no-project --offline .venv/bin/python train.py --model llama2
 
 ```bash
 # Mamba Models
-uv run --no-project --offline .venv/bin/python -m test.mamba
+uv run --no-project --offline .venv/bin/python -m test.mamba --cache
+uv run --no-project --offline .venv/bin/python -m test.mamba --model mamba2 --no-cache
 # Transformer Models
-uv run --no-project --offline .venv/bin/python -m test.transformer --model llama2
+uv run --no-project --offline .venv/bin/python -m test.transformer --model llama2 --cache
+uv run --no-project --offline .venv/bin/python -m test.transformer --model llama2 --no-cache
 ```
 
-The completion commands read the same model YAML used by training. They load the saved tokenizer and checkpoint, then prompt for text interactively. Pass `--prompt` to generate once. Set `device: "cpu"` in the model YAML to run on a Mac CPU.
+The completion commands read the same model YAML used by training. They load the saved tokenizer and checkpoint, then prompt for text interactively. Pass `--prompt` to generate once. Caching is enabled by default for both commands. Pass `--no-cache` to use full-prefix decoding. Set `device: "cpu"` in the model YAML to run on a Mac CPU.
 
 ### Distributed training
 

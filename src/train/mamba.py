@@ -3,21 +3,35 @@ from pathlib import Path
 
 import torch
 
-from src.models.mamba import Mamba1
+from src.models.mamba import Mamba, Mamba1, Mamba2
 from src.train.data import build_dataloader, load_tokenizer
 from src.train.mamba_trainer import MambaTrainer
-from src.train.utils import MambaModelArgs, configure_optimizer
+from src.train.utils import Mamba2ModelArgs, MambaModelArgs, configure_optimizer
 
 
-def train(config: Dict[str, Any], device: torch.device) -> None:
+def build_model(
+    model_name: str, vocab_size: int, model_config: Dict[str, Any]
+) -> tuple[Mamba, MambaModelArgs]:
+    if model_name == "mamba1":
+        args = MambaModelArgs(vocab_size=vocab_size, **model_config)
+        return Mamba1(args), args
+    if model_name == "mamba2":
+        args = Mamba2ModelArgs(vocab_size=vocab_size, **model_config)
+        return Mamba2(args), args
+    raise ValueError(f"Unknown Mamba model: {model_name}")
+
+
+def train(
+    config: Dict[str, Any], device: torch.device, *, model_name: str = "mamba1"
+) -> None:
     torch.manual_seed(42)
     save_dir = Path(config["save"]["model_save_dir"])
     checkpoint = save_dir / config["save"]["ckpt"]
 
     tokenizer = load_tokenizer(config["tokenizer"], save_dir, checkpoint)
 
-    model_args = MambaModelArgs(vocab_size=len(tokenizer), **config["model_args"])
-    model = Mamba1(model_args).to(device)
+    model, model_args = build_model(model_name, len(tokenizer), config["model_args"])
+    model = model.to(device)
     optimizer = configure_optimizer(
         model.named_parameters(), lr_rate=6e-4, weight_decay=0.1, device_type=device.type
     )
